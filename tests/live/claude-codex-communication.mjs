@@ -18,7 +18,10 @@ const { TerminalPanel, AgentManager, Orchestrator, getTheme, loadConfig } =
 const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'commander-claude-codex-'));
 const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} });
 const stacked = process.env.COMMANDER_QA_STACKED === '1';
-const output = Object.assign(new PassThrough(), { isTTY: true, columns: stacked ? 212 : 200, rows: stacked ? 66 : 55 });
+const narrowPingPong = process.env.COMMANDER_QA_NARROW_PING === '1';
+if (narrowPingPong && stacked) throw new Error('narrow-ping-requires-side-by-side');
+const output = Object.assign(new PassThrough(), { isTTY: true,
+  columns: narrowPingPong ? 120 : stacked ? 212 : 200, rows: narrowPingPong ? 45 : stacked ? 66 : 55 });
 output.resume();
 const screen = blessed.screen({ input, output, terminal: 'xterm-256color', smartCSR: false, fullUnicode: true });
 const config = loadConfig();
@@ -131,6 +134,32 @@ async function checkReplyChain() {
   }
   checks.push(stage);
 }
+async function checkNarrowPingPong() {
+  stage = 'narrow-start-ping-pong';
+  if (panels.some(panel => panel.cols >= 70)) throw new Error('narrow-pane-not-established');
+  await task(0, 'Run a short, finite Commander ping-pong with Codex in P2. '
+    + 'Use the authenticated sequenced protocol you were given. First SEND to codex:2: '
+    + '"PING 1. Reply PONG 1. When you receive PING 2 reply PONG 2; PING 3 reply PONG 3. '
+    + 'Use Commander REPLY, not plain text. Ignore delivery ACKs. After PONG 3 stop." '
+    + 'After PONG 1, use REPLY for PING 2. After PONG 2, use REPLY for PING 3. '
+    + 'Wait for each delivery ACK and actual peer reply. After receiving PONG 3, say '
+    + 'PING-PONG COMPLETE in ordinary text and stop. Exactly three pings and pongs, '
+    + 'no broadcasts, no tools, no extra acknowledgements. Use a new counter per action.');
+  // Font zoom happened before launch: do not resize or rescue submission here.
+  await until(() => assistantSaid(0, 'PING-PONG COMPLETE'), 'narrow-ping-pong-stalled', 180000);
+  await sleep(2000);
+  await until(claudeComposerClear, 'narrow-ping-ack-left-in-composer', 15000);
+  const records = orchestrator.getRecentActivity(100);
+  if (records.length !== 6 || records.some(record => record.status !== 'delivered')
+    || records.filter(record => record.source.panelIndex === 0).length !== 3
+    || records.filter(record => record.source.panelIndex === 1).length !== 3
+    || records.filter(record => record.kind === 'send').length !== 1
+    || records.filter(record => record.kind === 'reply').length !== 5
+    || new Set(records.map(record => record.threadId)).size !== 1) {
+    throw new Error('narrow-ping-accounting-failed');
+  }
+  checks.push(stage);
+}
 try {
   for (const [index, type] of ['claude', 'codex'].entries()) {
     if (!agents.launchAgent(type, panels[index])) throw new Error('launch-failed');
@@ -151,27 +180,31 @@ try {
   for (const panel of panels) if (!await orchestrator.injectProtocol(panel)) throw new Error('injection-failed');
   await sleep(12000);
   if (orchestrator.getRecentActivity(100).length) throw new Error('unexpected-startup-routing');
-  await checkRound('short');
-  await checkRound('rally2');
-  await checkRound('rally3');
-  await checkReplyChain();
-  await checkRound('multiline', Array.from({ length: 32 }, (_, i) =>
-    `Padding ${i}: synthetic text for testing complete multiline delivery into Claude.`).join('\n'));
-  stage = 'query';
-  await task(1, 'Do not use tools. Output one authenticated sequenced QUERY ping using your next fresh counter. '
-    + 'When Commander responds PONG, print QA_QUERY_DONE without protocol and stop.');
-  await until(() => assistantSaid(1, 'QA_QUERY_DONE'), 'query-not-processed'); checks.push(stage);
-  stage = 'status';
-  await task(1, 'Do not use tools. Output one authenticated sequenced STATUS with body QA_STATUS using your next fresh counter. '
-    + 'When Commander acknowledges it, print QA_STATUS_DONE without protocol and stop.');
-  await until(() => assistantSaid(1, 'QA_STATUS_DONE'), 'status-ack-not-processed'); checks.push(stage);
-  stage = 'broadcast';
-  await task(1, 'Do not use tools. Output one authenticated sequenced BROADCAST using your next fresh counter. '
-    + 'Body: Print QA_BROADCAST_DONE outside protocol. Do not send a reply or use tools. After ACK, stop.');
-  await until(() => assistantSaid(0, 'QA_BROADCAST_DONE'), 'broadcast-not-processed');
-  checks.push(stage);
-  const records = orchestrator.getRecentActivity(100);
-  if (records.length !== 15 || records.some(record => record.status !== 'delivered')) throw new Error('unexpected-final-accounting');
+  if (narrowPingPong) {
+    await checkNarrowPingPong();
+  } else {
+    await checkRound('short');
+    await checkRound('rally2');
+    await checkRound('rally3');
+    await checkReplyChain();
+    await checkRound('multiline', Array.from({ length: 32 }, (_, i) =>
+      `Padding ${i}: synthetic text for testing complete multiline delivery into Claude.`).join('\n'));
+    stage = 'query';
+    await task(1, 'Do not use tools. Output one authenticated sequenced QUERY ping using your next fresh counter. '
+      + 'When Commander responds PONG, print QA_QUERY_DONE without protocol and stop.');
+    await until(() => assistantSaid(1, 'QA_QUERY_DONE'), 'query-not-processed'); checks.push(stage);
+    stage = 'status';
+    await task(1, 'Do not use tools. Output one authenticated sequenced STATUS with body QA_STATUS using your next fresh counter. '
+      + 'When Commander acknowledges it, print QA_STATUS_DONE without protocol and stop.');
+    await until(() => assistantSaid(1, 'QA_STATUS_DONE'), 'status-ack-not-processed'); checks.push(stage);
+    stage = 'broadcast';
+    await task(1, 'Do not use tools. Output one authenticated sequenced BROADCAST using your next fresh counter. '
+      + 'Body: Print QA_BROADCAST_DONE outside protocol. Do not send a reply or use tools. After ACK, stop.');
+    await until(() => assistantSaid(0, 'QA_BROADCAST_DONE'), 'broadcast-not-processed');
+    checks.push(stage);
+    const records = orchestrator.getRecentActivity(100);
+    if (records.length !== 15 || records.some(record => record.status !== 'delivered')) throw new Error('unexpected-final-accounting');
+  }
   passed = true;
 } catch (error) {
   // Our fixed stage/error labels only; never serialize child output or capabilities.
@@ -203,6 +236,6 @@ try {
   await Promise.all(panels.map(panel => panel.killAgent(true)));
   for (const panel of panels) panel.destroy();
   screen.destroy(); input.destroy(); output.destroy();
-  console.log(JSON.stringify({ passed, checks, stacked, spaceRepeats, repeatCommands,
+  console.log(JSON.stringify({ passed, checks, stacked, narrowPingPong, paneColumns: panels.map(panel => panel.cols), spaceRepeats, repeatCommands,
     scrollMargins: scrollMargins.map(margins => [...margins]), sessionsStopped: panels.every(panel => !panel.isRunning) }));
 }

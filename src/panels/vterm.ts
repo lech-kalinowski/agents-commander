@@ -46,6 +46,8 @@ export interface VTermPlainRow {
   wrapsToNext: boolean;
   /** The first cell was written after explicit cursor movement, not autowrap. */
   startsAfterCursorMove?: boolean;
+  /** Non-whitespace text occupied the last display column of this row. */
+  fillsRightMargin?: boolean;
 }
 
 export interface VTermCellRow {
@@ -151,6 +153,7 @@ interface SavedScreen {
   scrollback: string[];
   scrollbackWrapsToNext: boolean[];
   scrollbackStartsAfterCursorMove: boolean[];
+  scrollbackFillsRightMargin: boolean[];
   scrollbackStartIndex: number;
   cursorRow: number;
   cursorCol: number;
@@ -180,6 +183,7 @@ export class VTerm {
   private scrollback: string[] = [];
   private scrollbackWrapsToNext: boolean[] = [];
   private scrollbackStartsAfterCursorMove: boolean[] = [];
+  private scrollbackFillsRightMargin: boolean[] = [];
   /** Absolute index of the first retained scrollback row. */
   private _scrollbackStartIndex = 0;
   private maxScrollback: number;
@@ -395,8 +399,14 @@ export class VTerm {
         text: this.renderRowPlain(row, wrapsToNext),
         wrapsToNext,
         ...(row[0]?.startsAfterCursorMove ? { startsAfterCursorMove: true } : {}),
+        ...(this.fillsRightMargin(row) ? { fillsRightMargin: true } : {}),
       };
     });
+  }
+
+  private fillsRightMargin(row: Cell[]): boolean {
+    const last = row.at(-1);
+    return !!last?.occupied && /\S/.test(last.char);
   }
 
   /** Detached physical display cells for verified terminal-region extraction. */
@@ -452,6 +462,7 @@ export class VTerm {
     return start + rows.length;
   }
   get colCount(): number { return this.cols; }
+  get rowCount(): number { return this.rows; }
 
   /** Get a scrollback line as plain text (SGR stripped). */
   getScrollbackPlain(index: number): string {
@@ -466,6 +477,7 @@ export class VTerm {
       text: raw.replace(/\x1b\[[0-9;]*m/g, ''),
       wrapsToNext: this.scrollbackWrapsToNext[index] ?? false,
       ...(this.scrollbackStartsAfterCursorMove[index] ? { startsAfterCursorMove: true } : {}),
+      ...(this.scrollbackFillsRightMargin[index] ? { fillsRightMargin: true } : {}),
     };
   }
 
@@ -481,12 +493,16 @@ export class VTerm {
     const starts = this._inAltScreen && this.altScreenSaved
       ? this.altScreenSaved.scrollbackStartsAfterCursorMove
       : this.scrollbackStartsAfterCursorMove;
+    const margins = this._inAltScreen && this.altScreenSaved
+      ? this.altScreenSaved.scrollbackFillsRightMargin
+      : this.scrollbackFillsRightMargin;
     const localIndex = index - start;
     if (localIndex < 0 || localIndex >= rows.length) return null;
     return {
       text: rows[localIndex].replace(/\x1b\[[0-9;]*m/g, ''),
       wrapsToNext: wraps[localIndex] ?? false,
       ...(starts[localIndex] ? { startsAfterCursorMove: true } : {}),
+      ...(margins[localIndex] ? { fillsRightMargin: true } : {}),
     };
   }
 
@@ -960,10 +976,12 @@ export class VTerm {
       this.scrollback.push(this.renderRow(this.grid[0], wrapsToNext));
       this.scrollbackWrapsToNext.push(wrapsToNext);
       this.scrollbackStartsAfterCursorMove.push(this.grid[0][0]?.startsAfterCursorMove === true);
+      this.scrollbackFillsRightMargin.push(this.fillsRightMargin(this.grid[0]));
       if (this.scrollback.length > this.maxScrollback) {
         this.scrollback.shift();
         this.scrollbackWrapsToNext.shift();
         this.scrollbackStartsAfterCursorMove.shift();
+        this.scrollbackFillsRightMargin.shift();
         this._scrollbackStartIndex++;
       }
     }
@@ -1014,6 +1032,7 @@ export class VTerm {
       scrollback: this.scrollback,
       scrollbackWrapsToNext: this.scrollbackWrapsToNext,
       scrollbackStartsAfterCursorMove: this.scrollbackStartsAfterCursorMove,
+      scrollbackFillsRightMargin: this.scrollbackFillsRightMargin,
       scrollbackStartIndex: this._scrollbackStartIndex,
       cursorRow: this.cursorRow,
       cursorCol: this.cursorCol,
@@ -1028,6 +1047,7 @@ export class VTerm {
     this.scrollback = [];
     this.scrollbackWrapsToNext = [];
     this.scrollbackStartsAfterCursorMove = [];
+    this.scrollbackFillsRightMargin = [];
     this._scrollbackStartIndex = this.altScreenSaved.scrollbackStartIndex
       + this.altScreenSaved.scrollback.length;
     this.cursorRow = 0;
@@ -1049,6 +1069,7 @@ export class VTerm {
     this.scrollback = this.altScreenSaved.scrollback;
     this.scrollbackWrapsToNext = this.altScreenSaved.scrollbackWrapsToNext;
     this.scrollbackStartsAfterCursorMove = this.altScreenSaved.scrollbackStartsAfterCursorMove;
+    this.scrollbackFillsRightMargin = this.altScreenSaved.scrollbackFillsRightMargin;
     this._scrollbackStartIndex = this.altScreenSaved.scrollbackStartIndex;
     const cursor = this.clampCursor(
       this.altScreenSaved.cursorRow,
@@ -1384,6 +1405,7 @@ export class VTerm {
         this.scrollback = [];
         this.scrollbackWrapsToNext = [];
         this.scrollbackStartsAfterCursorMove = [];
+        this.scrollbackFillsRightMargin = [];
         break;
     }
   }

@@ -138,6 +138,7 @@ describe('VTerm', () => {
     expect(terminal.getScrollbackPlainRow(0)).toEqual({
       text: 'abcd',
       wrapsToNext: true,
+      fillsRightMargin: true,
     });
     expect(terminal.getScrollbackPlainRow(1)).toEqual({
       text: 'e',

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.15
+
+### Fixed
+
+- Recognize authenticated sequenced markers split at physical terminal margins,
+  including when font zoom is applied before Commander launches. Preserve body
+  whitespace, exact capability checks, matching footers and replay protection.
+- Scan complete frames before a smaller viewport crops them. Do not finalize
+  partial output, reconstruct missing characters or retry Enter after a resize.
+
+### Validation scope
+
+- Add narrow-start and resize PTY regressions, all five protocol commands across
+  10-90 columns, and opt-in real Claude/Codex presentation ping-pong acceptance.
+- Shell panels and Antigravity support from 0.1.14 remain intact. OpenCode keeps
+  its private completion-hook transport, independent of the rendered viewport.
+- Exact-artifact acceptance and publication are recorded separately in
+  `docs/releases/0.1.15.md`. Restart Commander and its agents after upgrading.
+
 ## 0.1.14
 
 ### Changed

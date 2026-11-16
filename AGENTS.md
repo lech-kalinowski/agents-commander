@@ -39,11 +39,11 @@ npm run verify
 
 The current UI uses TypeScript, blessed, and tsup, with native shallow filesystem watches. Runtime support is Node.js 22+, Python 3, and macOS/Linux/WSL2.
 
-Package version is 0.1.14, under the MIT License. Version 0.1.4 is the legacy
+Package version is 0.1.15, under the MIT License. Version 0.1.4 is the legacy
 baseline; its runtime requirements, features, and bundled license differ.
 Use `node dist/bin/agents-commander.js` or `npm start --` to exercise this checkout,
 not an older global installation. For the versioned package, the install command
-is `npm install -g agents-commander@0.1.14`. Recheck the registry before changing
+is `npm install -g agents-commander@0.1.15`. Recheck the registry before changing
 release claims. A source push is not an npm release.
 F2/N bulk launch, F2/P bulk protocol setup and sequenced replay protection are
 included in 0.1.6, not 0.1.5. Package metadata describes that version's contents;
@@ -96,6 +96,11 @@ unreleased hardware changes are not part of this communication release.
 
 ## Key Conventions
 
+- Version 0.1.15 joins authenticated sequenced marker fragments only with
+  physical right-margin evidence, including narrow panes at startup. Preserve
+  keys, matching counters/footers, echo reservations and bounded replay history.
+  Scan the intact grid before shrinking; never finalize partial output on resize,
+  guess omitted characters, or submit a rescue Enter. See docs/releases/0.1.15.md.
 - Version 0.1.14: Ctrl+T from files and F2/S start plain unmanaged shells, never
   protocol recipients. Select SHELL/account shell or /bin/sh as an executable,
   not a command string; preserve replacement confirmation and session identity.

@@ -90,6 +90,88 @@ afterEach(() => {
 });
 
 describe('TerminalPanel session-scoped protocol replay protection', () => {
+  it.each(['SEND:codex:2', 'REPLY', 'BROADCAST', 'STATUS', 'QUERY'])(
+    'scans a complete %s before a zoom crops its unscanned markers', (type) => {
+      vi.useFakeTimers();
+      const fixture = createFixture();
+      try {
+        const child = fixture.launch();
+        fixture.panel.setProtocolCapability(capability);
+        const text = frame(type, 'keep the complete message', capability, 1);
+        child.stdout.emit('data', Buffer.from(clearViewport + text));
+        expect(fixture.emitted).not.toHaveBeenCalled();
+        fixture.outputBox.width = 49;
+        fixture.outputBox.height = 15;
+        fixture.panel.resize({ top: 0, left: 0, width: 50, height: 16 });
+        vi.advanceTimersByTime(500);
+        expect(fixture.emitted).toHaveBeenCalledOnce();
+        expect(fixture.emitted.mock.calls[0][0]).toMatchObject({
+          content: 'keep the complete message', sequence: 1,
+        });
+        fixture.render(child, text);
+        expect(fixture.emitted).toHaveBeenCalledOnce();
+      } finally { fixture.dispose(); }
+    },
+  );
+
+  it.each([25, 48, 60])('routes hard-wrapped markers after zooming to %i columns', (cols) => {
+    vi.useFakeTimers();
+    const fixture = createFixture();
+    try {
+      const child = fixture.launch();
+      fixture.panel.setProtocolCapability(capability);
+      fixture.outputBox.width = cols + 1;
+      fixture.panel.resize({ top: 0, left: 0, width: cols + 2, height: 32 });
+      const hardWrap = (line: string) => {
+        const parts: string[] = [];
+        for (let i = 0; i < line.length; i += cols - 2) parts.push(`  ${line.slice(i, i + cols - 2)}`);
+        return parts.join('\r\n');
+      };
+      const text = frame('SEND:codex:2', 'message after zoom', capability, 1)
+        .split('\r\n').map((line) => line.startsWith('===') ? hardWrap(line) : line).join('\r\n');
+      fixture.render(child, text);
+      expect(fixture.emitted).toHaveBeenCalledOnce();
+      expect(fixture.emitted.mock.calls[0][0]).toMatchObject({ content: 'message after zoom', sequence: 1 });
+      fixture.render(child, text);
+      expect(fixture.emitted).toHaveBeenCalledOnce();
+    } finally { fixture.dispose(); }
+  });
+
+  it.each(['muted', 'incomplete', 'reserved-echo'])('does not turn %s output into an action during zoom', (condition) => {
+    vi.useFakeTimers();
+    const fixture = createFixture();
+    try {
+      const child = fixture.launch();
+      fixture.panel.setProtocolCapability(capability);
+      let text = frame('SEND:codex:2', 'not deliverable', capability, 1);
+      if (condition === 'incomplete') text = text.slice(0, text.indexOf('===COMMANDER:END:'));
+      if (condition === 'reserved-echo') fixture.panel.reserveProtocolTextForEcho(text);
+      if (condition === 'muted') fixture.panel.scanner.mute(5000);
+      child.stdout.emit('data', Buffer.from(clearViewport + text));
+      fixture.outputBox.width = 49;
+      fixture.panel.resize({ top: 0, left: 0, width: 50, height: 16 });
+      vi.advanceTimersByTime(500);
+      expect(fixture.emitted).not.toHaveBeenCalled();
+    } finally { fixture.dispose(); }
+  });
+
+  it('does not resize a replacement session created by a pre-resize delivery callback', () => {
+    vi.useFakeTimers();
+    const fixture = createFixture();
+    try {
+      const child = fixture.launch();
+      fixture.panel.setProtocolCapability(capability);
+      const replacement = new VTerm(80, 24);
+      fixture.emitted.mockImplementation(() => { fixture.panel.vterm = replacement; });
+      child.stdout.emit('data', Buffer.from(clearViewport + frame('REPLY', 'ready', capability, 1)));
+      fixture.outputBox.width = 49;
+      fixture.panel.resize({ top: 0, left: 0, width: 50, height: 16 });
+      expect(fixture.emitted).toHaveBeenCalledOnce();
+      expect(replacement.colCount).toBe(80);
+      expect(replacement.rowCount).toBe(24);
+    } finally { fixture.dispose(); }
+  });
+
   it.each(['SEND:codex:4', 'REPLY', 'BROADCAST', 'STATUS', 'QUERY'])(
     'detects a cursor-addressed %s repaint without erase, resize or later output', (type) => {
       vi.useFakeTimers();

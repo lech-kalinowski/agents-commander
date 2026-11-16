@@ -1,5 +1,69 @@
 # QA coverage and validation checklist
 
+## Terminal font zoom - 0.1.15 candidate
+
+Terminal font zoom (for example Command + on macOS) reduces the PTY's available
+columns and rows, including when the font was enlarged before Commander starts.
+Two regression cases failed before this change: shrinking
+the grid before its debounced protocol scan lost complete frames, and CLI
+renderers that used explicit line breaks at the right margin split authenticated
+markers into unrecognized fragments.
+
+Before a shrink, Commander now scans the intact grid through its existing
+authentication, echo and replay guards. This is not an end-of-message signal;
+incomplete output is not finalized. Physical rows retain right-margin evidence
+through scrollback. The terminal parser can join bounded marker fragments only
+at those observed margins, and still requires the exact capability, a valid
+sequence and a matching footer. Raw assistant-text parts remain strict, and
+ordinary body lines are not joined. OpenCode keeps its independent IPC transport.
+
+Regression tests cover all five verbs at 10 through 90 columns, the pre-scan
+resize race, scrollback boundaries, body whitespace, wrong keys, incomplete
+frames, unknown adapters, nested/inline examples and replay suppression. A real
+PTY synthetic-agent test shrinks and grows repeatedly, checks new messages,
+and verifies that resize redraws do not deliver old messages again. Additional
+cold-start cases launch at narrow widths and deliver six fresh frames without
+ever resizing. These tests
+do not use paid providers or prove every third-party CLI's rendering behavior.
+Actually omitted characters cannot be reconstructed safely; do not infer them,
+relax authentication, or send an extra Enter as a recovery mechanism.
+
+```bash
+npm test -- tests/unit/protocol-zoom.test.ts tests/unit/terminal-protocol-replay.test.ts tests/integration/protocol-zoom-pty.test.ts
+npm run verify
+```
+
+On November 16, 2026 the patched checkout also passed the real Claude/Codex
+presentation ping-pong from a 120-by-45 terminal, with two 57-column panes from
+startup. Claude Code 2.1.319 and Codex CLI 0.167.0 delivered exactly six messages
+(three each, one thread), reached `PING-PONG COMPLETE`, and left Claude's
+composer empty. No resize or rescue Enter occurred during the exchange. Both
+owned sessions stopped after the test. This checks the PTY geometry produced by
+pre-launch font zoom, not an automated macOS Command-plus keystroke or every
+historical CLI version used during the presentation.
+
+The installed npm 0.1.14 package was then checked with the same narrow-start
+harness and current CLIs. It timed out after 180 seconds waiting for
+`PING-PONG COMPLETE`. Structural diagnostics showed Claude's SEND and END
+headers ending at 57-column physical rows without soft-wrap links; both agents
+were still running with prompts visible. No rescue input was sent, and both
+owned sessions stopped during cleanup. This is a real-provider before/after
+comparison for this geometry, not a guarantee for every terminal size.
+
+To repeat the bounded cold-start case against the built checkout:
+
+```bash
+npm run build
+COMMANDER_LIVE_CLAUDE_CODEX=1 COMMANDER_QA_NARROW_PING=1 \
+  node tests/live/claude-codex-communication.mjs
+```
+
+This opt-in test uses the existing CLI accounts and may incur provider usage.
+It uses an empty temporary workspace, tools disabled/read-only, and no Commander
+transcript capture; providers may retain their normal histories. This is a
+source fix, not an npm release or an update to an already running Commander
+process. Final versioned-package acceptance remains required before release.
+
 ## Plain terminals and Antigravity - 0.1.14
 
 F2/S and Ctrl+T from files start plain unmanaged shells. Antigravity (`agy`) is

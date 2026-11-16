@@ -1986,6 +1986,13 @@ export class TerminalPanel {
     this.box.width = position.width;
     this.box.height = position.height;
     const { cols, rows } = this.getTerminalDimensions();
+    // A font zoom may crop a complete frame before the debounced scan runs.
+    // Read the old grid first, without treating incomplete output as final.
+    const child = this.proc;
+    const vterm = this.vterm;
+    if ((cols < vterm.colCount || rows < vterm.rowCount)
+      && this.scannerEnabled && this.scanner && !this.scanner.isMuted) this.scanGridForProtocol();
+    if (this.destroyed || this.proc !== child || this.vterm !== vterm) return;
     this.vterm.resize(cols, rows);
     this.sendPtyResize(cols, rows);
     this.scheduleRender();

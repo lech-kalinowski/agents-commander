@@ -126,6 +126,8 @@ export interface ProtocolTerminalRow {
   text: string;
   wrapsToNext: boolean;
   startsAfterCursorMove?: boolean;
+  /** Renderer reached the physical right margin, even without DEC autowrap. */
+  fillsRightMargin?: boolean;
   /** Only immutable primary scrollback may opt in; live grid rows are mutable. */
   finalized?: boolean;
 }
@@ -419,6 +421,7 @@ export class ProtocolScanner {
   private contentBytes = 0;
   private rawProbeTail = '';
   private repaintCandidate: { parts: string[]; bytes: number; finalized: boolean } | null = null;
+  private hardWrappedMarker: { rows: ProtocolTerminalRow[]; text: string } | null = null;
   private diagnosticFrame: DiagnosticFrame | null = null;
   private diagnosticExhausted = false;
   private maxContentLines: number;
@@ -457,6 +460,7 @@ export class ProtocolScanner {
     this.rawProbeTail = '';
     this.discardingLine = false;
     this.repaintCandidate = null;
+    this.hardWrappedMarker = null;
     this.diagnosticFrame = null;
     this.diagnosticExhausted = false;
   }
@@ -471,6 +475,7 @@ export class ProtocolScanner {
     const newEnd = Date.now() + durationMs;
     if (newEnd > this.mutedUntil) {
       this.mutedUntil = newEnd;
+      this.hardWrappedMarker = null;
     }
   }
 
@@ -497,6 +502,57 @@ export class ProtocolScanner {
    */
   feedTerminalRow(row: ProtocolTerminalRow): void {
     if (this.isMuted) return;
+    const pending = this.hardWrappedMarker;
+    if (pending) {
+      const fragment = row.text.trim();
+      const text = pending.text + fragment;
+      if (fragment && /^[A-Za-z0-9_:=\-]+$/.test(fragment)
+        && !fragment.includes('COMMANDER:')
+        && text.length <= MAX_PENDING_MARKER_BYTES && pending.rows.length < 128) {
+        const marker = authenticatedStart(text, this.expectedCapability!) ?? matchEndMarker(text);
+        if (!row.wrapsToNext && marker?.capability === this.expectedCapability && marker.sequence !== undefined) {
+          this.hardWrappedMarker = null;
+          this.consumeTerminalRow({
+            text, wrapsToNext: false,
+            startsAfterCursorMove: pending.rows[0].startsAfterCursorMove,
+            finalized: row.finalized === true && pending.rows.every((part) => part.finalized === true),
+          });
+          return;
+        }
+        if (!row.wrapsToNext && row.fillsRightMargin && !text.slice(3).includes('===')) {
+          pending.rows.push(row);
+          pending.text = text;
+          return;
+        }
+      }
+      this.flushHardWrappedMarker();
+    }
+
+    const normalized = normalizeMarkerLine(row.text);
+    const marker = this.expectedCapability
+      ? authenticatedStart(normalized, this.expectedCapability) ?? matchEndMarker(normalized)
+      : null;
+    // Only physical right-margin breaks may join a marker. Raw assistant text,
+    // ordinary body lines and markers missing characters retain strict parsing.
+    if (this.expectedCapability && !row.wrapsToNext && row.fillsRightMargin
+      && this.bufferBytes === 0 && !this.repaintCandidate && !this.discardingLine
+      && normalized.length <= MAX_PENDING_MARKER_BYTES
+      && /^[A-Za-z0-9_:=\-]+$/.test(normalized)
+      && (normalized.startsWith('===COMMANDER:') || '===COMMANDER:'.startsWith(normalized))
+      && !normalized.slice(3).includes('===') && marker?.sequence === undefined) {
+      this.hardWrappedMarker = { rows: [row], text: normalized };
+      return;
+    }
+    this.consumeTerminalRow(row);
+  }
+
+  private flushHardWrappedMarker(): void {
+    const pending = this.hardWrappedMarker;
+    this.hardWrappedMarker = null;
+    if (pending) for (const row of pending.rows) this.consumeTerminalRow(row);
+  }
+
+  private consumeTerminalRow(row: ProtocolTerminalRow): void {
     const finalized = row.finalized === true;
     if (this.repaintCandidate) {
       const candidate = this.repaintCandidate;
@@ -505,7 +561,7 @@ export class ProtocolScanner {
       candidate.finalized &&= finalized;
       if (row.wrapsToNext && candidate.bytes <= MAX_PENDING_MARKER_BYTES) return;
       this.repaintCandidate = null;
-      this.feedTerminalRow({ text: candidate.parts.join(''), wrapsToNext: row.wrapsToNext,
+      this.consumeTerminalRow({ text: candidate.parts.join(''), wrapsToNext: row.wrapsToNext,
         startsAfterCursorMove: candidate.bytes <= MAX_PENDING_MARKER_BYTES, finalized: candidate.finalized });
       return;
     }
@@ -542,6 +598,7 @@ export class ProtocolScanner {
   /** Feed raw PTY data (may contain ANSI codes). */
   feed(raw: string, finalized = true): void {
     if (Date.now() < this.mutedUntil) return;
+    this.flushHardWrappedMarker();
     if (this.discardingLine) {
       const newline = raw.indexOf('\n');
       if (newline < 0) return;
@@ -783,6 +840,7 @@ export class ProtocolScanner {
    */
   finishCompletedPart(): void {
     if (!this.isMuted) {
+      this.flushHardWrappedMarker();
       if (this.bufferBytes > 0) this.feed('\n');
       const frame = this.diagnosticFrame;
       if (frame) {
@@ -799,6 +857,7 @@ export class ProtocolScanner {
     this.rawProbeTail = '';
     this.discardingLine = false;
     this.repaintCandidate = null;
+    this.hardWrappedMarker = null;
   }
 
   private resetCollection(): void {
